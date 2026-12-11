@@ -104,6 +104,20 @@ nuevos usan schema 4; schema 3 permanece legible para rollback. Un cambio de
 prefijos/interfaces S2S requiere desactivar y volver a activar en mantenimiento,
 en vez de mezclar dos conjuntos de permisos durante una transacción.
 
+Para una política schema 3 confirmada, usa el estado normalizado ya guardado:
+
+```sh
+sudo /opt/l4d2-firewall/ipp.sh --backend nftables check --migrate-s2s-compat
+sudo /opt/l4d2-firewall/ipp.sh --backend nftables apply --migrate-s2s-compat --timeout 600
+```
+
+`check` puede recuperar primero un journal vencido. La migración exige que
+configuración, ACL, módulos, tablas propias y semántica S2S sean idénticos.
+Después de `apply`, verifica `diagnose` y una conexión SSH administrativa nueva,
+confirma el token antes del plazo y ejecuta `save` y `ready`. `save` actualiza
+también el digest del manifiesto de arranque preparado. No uses `--local` desde
+una sesión remota ni edites las reglas de Docker a mano.
+
 El arranque necesita Docker antes del restore y los drop-ins de guard/restore
 indicados en [arranque](../boot/README.md). Guardar el bundle no instala unidades.
 Las reglas heredadas deben revisarse/retirarse explícitamente y el cargador antiguo
