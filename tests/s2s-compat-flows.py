@@ -92,4 +92,12 @@ with store.lock():
     assert store.get('current')['schema'] == 4
     assert store.apply_locked({**candidate, 'disabled': True}, local=True) is None
     assert store.get('current') is None
-print('S2S COMPAT KERNEL PASS: upgrade, serialization, ownership, rollback, disable, store lifecycle')
+    assert store.apply_locked(old, local=True) is None
+    token = store.apply_locked(candidate, timeout=30, watchdog='process')
+    assert token and store.get('pending')['candidate']['schema'] == 4
+    assert engine.docker_forward_diagnostic(engine.inspect('nftables'), ('4',))['ok']
+    assert store.rollback_locked(token)
+    assert store.get('current')['schema'] == 3
+    assert not engine.docker_forward_diagnostic(engine.inspect('nftables'), ('4',))['ok']
+    assert store.apply_locked({**old, 'disabled': True}, local=True) is None
+print('S2S COMPAT KERNEL PASS: upgrade, serialization, ownership, journal rollback, disable')

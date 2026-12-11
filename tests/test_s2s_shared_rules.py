@@ -1,12 +1,15 @@
 #!/usr/bin/python3
 """OpenVPN site-to-site Docker-USER grant descriptor regressions."""
 from pathlib import Path
+import copy
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.compiler import generate
 from core.config import Configuration, PolicyError
+from core.fw import s2s_compat_candidate
 
 
 BASE = {
@@ -25,6 +28,18 @@ def policy(backend='nftables', **overrides):
 
 
 class S2SSharedRulesTests(unittest.TestCase):
+    def test_migration_recomposes_only_the_legacy_rule_representation(self):
+        desired = policy(OVPNS2S_ALLOW_LAN='true')
+        previous = copy.deepcopy(desired)
+        previous['schema'] = 3
+        for rule in previous['shared_rules']:
+            rule.pop('format', None)
+        with patch('core.config.trusted'):
+            self.assertEqual(s2s_compat_candidate(previous), desired)
+            previous['objects'][0]['text'] += '\n# unexpected drift\n'
+            with self.assertRaisesRegex(PolicyError, 'changed config, ACL, modules or owned tables'):
+                s2s_compat_candidate(previous)
+
     def test_opt_in_emits_exact_dual_stack_docker_user_descriptors(self):
         result = policy(OVPNS2S_ALLOW_LAN='true')
         self.assertEqual(result['schema'], 4)

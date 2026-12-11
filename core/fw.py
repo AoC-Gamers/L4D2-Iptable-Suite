@@ -54,6 +54,8 @@ def parser():
     p.add_argument('--token')
     p.add_argument('--admin-verified', action='store_true', help='Operator confirms a NEW administrative connection was tested')
     p.add_argument('--partial', action='store_true', help='Recompose selected modules on top of the confirmed policy')
+    p.add_argument('--migrate-s2s-compat', action='store_true',
+                   help='Recompose confirmed schema 3 S2S policy as schema 4 without changing grants')
     p.add_argument('--remove', help='Recompose without these modules (dependencies must still be satisfied)')
     p.add_argument('--against', help='JSON candidate to compare in offline plan')
     p.add_argument('--accept-version-change', action='store_true', help='Explicit maintenance acceptance of unevaluated iptables version, never frontend changes')
@@ -129,6 +131,29 @@ def configuration(args, privileged=False, previous=None):
     return Configuration(args.backend, path, overrides, csvargs(args.only), csvargs(args.skip), csvargs(args.profile), privileged)
 
 
+def s2s_compat_candidate(previous):
+    old = migrate_policy(previous)
+    require(old['backend'] == 'nftables' and old['schema'] == 3 and old.get('shared_rules'),
+            'S2S compatibility migration requires a confirmed schema 3 nftables policy')
+    composed = Configuration.from_normalized('nftables', old['config'], old['selected'],
+                                             old['access'], privileged=True)
+    candidate = generate(composed)
+    require(candidate['schema'] == 4, 'S2S compatibility candidate did not use schema 4')
+    unchanged = lambda policy: {key: value for key, value in policy.items()
+                                if key not in ('schema', 'shared_rules')}
+    require(unchanged(candidate) == unchanged(old),
+            'S2S compatibility migration changed config, ACL, modules or owned tables')
+    before = {x['comment']: x for x in old['shared_rules']}
+    after = {x['comment']: x for x in candidate['shared_rules']}
+    require(len(before) == len(after) == len(old['shared_rules']) == len(candidate['shared_rules'])
+            and all({k: v for k, v in before[key].items() if k != 'format'} ==
+                    {k: v for k, v in value.items() if k != 'format'}
+                    for key, value in after.items() if key in before)
+            and set(before) == set(after),
+            'S2S compatibility migration changed shared rule permissions or identity')
+    return candidate
+
+
 def show(policy, args):
     if args.operation == 'generate':
         print(json.dumps(policy, sort_keys=True, indent=2))
@@ -182,6 +207,12 @@ def main(argv=None):
         args.operation = 'plan'
     require(2 <= args.timeout <= 3600, 'Timeout must be 2..3600 seconds')
     require(not args.accept_version_change or args.operation in ('check', 'apply', 'load'), 'Version acceptance is only available during check/apply/load maintenance')
+    if args.migrate_s2s_compat:
+        require(args.operation in ('check', 'apply') and args.backend == 'nftables'
+                and not args.env_file and not args.set and not args.partial and not args.remove
+                and args.only is None and args.skip is None and args.profile is None
+                and not args.legacy_manifest and not args.local and args.watchdog == 'systemd',
+                'S2S compatibility migration uses only confirmed nftables state and a systemd watchdog')
     require(not args.recovery_file or args.operation == 'boot-prepare', '--recovery-file is only accepted by boot-prepare')
     require(not args.legacy_table or args.operation == 'legacy-inventory', '--legacy-table requires legacy-inventory')
     require(not args.legacy_nat_table or args.operation == 'legacy-inventory',
@@ -295,6 +326,9 @@ def main(argv=None):
         elif args.operation == 'disable':
             require(previous, 'No registered suite policy to disable')
             candidate = {**previous, 'disabled': True}
+        elif args.migrate_s2s_compat:
+            require(previous, 'No confirmed S2S policy to migrate')
+            candidate = s2s_compat_candidate(previous)
         else:
             candidate = generate(configuration(args, privileged=True, previous=previous))
         if args.operation == 'check':
@@ -317,7 +351,7 @@ def main(argv=None):
             engine.check(tx)
             print('Kernel candidate check passed; traffic NOT tested.')
             return
-        if args.partial or args.remove:
+        if args.partial or args.remove or args.migrate_s2s_compat:
             live = engine.inspect(candidate['backend'], candidate['config'].get('IPTABLES_FRONTEND', 'auto'))
             engine.require_owned_present(previous, live)
         manifest = None
