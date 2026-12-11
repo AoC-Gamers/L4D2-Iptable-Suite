@@ -405,10 +405,13 @@ class Compiler:
                         f'{family} saddr {source} {family} daddr {destination}'
                         f'{state} counter accept comment "{comment}"'
                     )
-                    self.shared_rules.append({
+                    descriptor = {
                         'family': family, 'table': 'filter', 'chain': 'DOCKER-USER',
                         'comment': comment, 'text': text,
-                    })
+                    }
+                    if state:
+                        descriptor['format'] = 'iptables-nft'
+                    self.shared_rules.append(descriptor)
     def containers(self):
         for index, g in enumerate(self.c.access['containers']):
             context = 'container' + str(index)
@@ -505,7 +508,7 @@ class Compiler:
         result.update({'config': self.v, 'selected': self.c.selected, 'access': self.c.access, 'schema': 2})
         if self.shared_rules:
             result['shared_rules'] = self.shared_rules
-            result['schema'] = 3
+            result['schema'] = 4
         return result
 
 

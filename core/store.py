@@ -124,6 +124,10 @@ class Store:
         engine.check(tx)
         boot.invalidate(self)
         engine.execute(tx)
+        if pending['previous'] and any(x.get('format') == 'iptables-nft'
+                                       for x in pending['previous'].get('shared_rules', [])):
+            after = engine.inspect(pending['previous']['backend'])
+            engine.require_owned_present(pending['previous'], after)
         if pending['previous']:
             self.put('current', pending['previous'])
         else:
@@ -211,6 +215,9 @@ class Store:
             boot.invalidate(self)
             execution_started = True
             engine.execute(tx)
+            if any(x.get('format') == 'iptables-nft' for x in candidate.get('shared_rules', [])):
+                after = engine.inspect(candidate['backend'])
+                engine.require_owned_present(candidate, after)
             if remaining(self.get('pending')) <= 0:
                 require(False, 'Apply exceeded its confirmation deadline; previous suite policy restored')
             if verifier:

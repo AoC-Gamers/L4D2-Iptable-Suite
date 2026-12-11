@@ -79,3 +79,6 @@ jobs:
         run: sudo env SUITE_TEST_FRONTEND=${{ matrix.frontend }} bash tests/isolated-run.sh --root-net tests/boot-flows.py
       - name: Explicit legacy handover and recovery
         run: sudo env SUITE_TEST_FRONTEND=${{ matrix.frontend }} bash tests/isolated-run.sh --root-net tests/legacy-flows.py
+      - name: S2S iptables-nft compatibility migration and rollback
+        if: matrix.frontend == 'nft'
+        run: sudo bash tests/isolated-run.sh --root-net tests/s2s-compat-flows.py

@@ -27,12 +27,15 @@ def policy(backend='nftables', **overrides):
 class S2SSharedRulesTests(unittest.TestCase):
     def test_opt_in_emits_exact_dual_stack_docker_user_descriptors(self):
         result = policy(OVPNS2S_ALLOW_LAN='true')
-        self.assertEqual(result['schema'], 3)
+        self.assertEqual(result['schema'], 4)
         rules = result['shared_rules']
         self.assertEqual(len(rules), 4)
         self.assertEqual({row['family'] for row in rules}, {'ip', 'ip6'})
         for row in rules:
-            self.assertEqual(set(row), {'family', 'table', 'chain', 'comment', 'text'})
+            if 'ct direction reply' in row['text']:
+                self.assertEqual(row['format'], 'iptables-nft')
+            else:
+                self.assertNotIn('format', row)
             self.assertEqual(row['table'], 'filter')
             self.assertEqual(row['chain'], 'DOCKER-USER')
             self.assertRegex(row['comment'], r'^l4d2-suite:s2s:[0-9a-f]{16}$')

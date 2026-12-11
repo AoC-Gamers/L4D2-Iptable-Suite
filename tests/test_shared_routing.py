@@ -89,6 +89,28 @@ class SharedRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, 'Unsafe shared routing rule literal'):
             engine._rule_semantics(RULE + ' counter drop')
 
+    def test_iptables_compat_reply_requires_exact_direction_state_and_comment(self):
+        reply = RULE.replace('counter accept',
+                             'ct direction reply ct state { established, related } counter accept')
+        desc = {**DESC, 'text': reply, 'format': 'iptables-nft'}
+        line = ('-A DOCKER-USER -s 10.1.0.0/24 -d 192.0.2.0/24 -i tun0 -o br-test '
+                '-m conntrack --ctstate RELATED,ESTABLISHED --ctdir REPLY '
+                '-m comment --comment "' + COMMENT + '" -j ACCEPT')
+        self.assertEqual(engine._compat_rule_semantics(engine.shlex.split(line), 'ip'),
+                         engine._rule_semantics(reply))
+        for changed in (line.replace('--ctdir REPLY', '--ctdir ORIGINAL'),
+                        line.replace('--ctstate RELATED,ESTABLISHED', '--ctstate NEW'),
+                        line.replace('-j ACCEPT', '-j DROP'),
+                        line + ' -j ACCEPT'):
+            with self.subTest(changed=changed), self.assertRaises(Exception):
+                engine._compat_rule_semantics(engine.shlex.split(changed), 'ip')
+        legacy = {**desc}
+        del legacy['format']
+        self.assertEqual(len(engine._shared_descriptors({'shared_rules': [legacy]},
+                                                        {'shared_rules': [desc]})), 2)
+        with self.assertRaisesRegex(Exception, 'only for S2S replies'):
+            engine._shared_descriptors({'shared_rules': [{**DESC, 'format': 'iptables-nft'}]})
+
     def test_transaction_deletes_only_exact_registered_handle_and_reinstalls(self):
         p = self.policy()
         foreign = 'ct state established counter accept comment "vpn-old"'

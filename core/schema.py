@@ -26,20 +26,25 @@ def _legacy_dimensions(config):
 def migrate_policy(policy):
     """Normalize a bundle without changing caller-owned snapshots.
 
-    Schema 3 explicitly requires selective shared-rule support, so older
-    releases cannot silently replay only its owned tables and lose routing.
+    Schemas 3 and 4 require selective shared-rule support. Schema 4 uses
+    iptables-nft-compatible rules in Docker's table.
     """
     require(isinstance(policy, dict), 'Invalid policy state')
     result = deepcopy(policy)
     version = result.get('schema', 1)
-    require(type(version) is int and version in (1, SCHEMA_VERSION, 3),
+    require(type(version) is int and version in (1, SCHEMA_VERSION, 3, 4),
             f'Unsupported policy schema: {version!r}')
-    if version == 3:
+    if version in (3, 4):
         require(result.get('backend') == 'nftables' and
                 isinstance(result.get('shared_rules'), list) and bool(result['shared_rules']),
-                'Schema 3 requires nftables selective shared rules')
+                'Schema 3/4 requires nftables selective shared rules')
+        require(all(isinstance(rule, dict) and
+                    (rule.get('format') == 'iptables-nft') ==
+                    (version == 4 and ' ct direction reply ' in rule.get('text', ''))
+                    for rule in result['shared_rules']),
+                'Shared rule representation differs from policy schema')
     else:
-        require(not result.get('shared_rules'), 'Selective shared rules require policy schema 3')
+        require(not result.get('shared_rules'), 'Selective shared rules require policy schema 3/4')
     config = result.get('config')
     require(isinstance(config, dict), 'Policy state has no configuration')
     config = dict(config)

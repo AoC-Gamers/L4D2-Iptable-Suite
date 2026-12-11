@@ -44,11 +44,15 @@ def fingerprint(policy, live=None):
         descriptors = engine._shared_descriptors(policy)
         shared = []
         for desc in descriptors:
-            matches = [row for row in engine._inventory_chain(desc['family'], desc['table'], desc['chain'])
-                       if row['comment'] == desc['comment']]
-            # require_owned_present has already enforced unique ownership and exact text.
+            if desc.get('format') == 'iptables-nft':
+                # require_owned_present checked the exact iptables-save rule.
+                canonical = engine._canonical_shared_text(desc['text'])
+            else:
+                matches = [row for row in engine._inventory_chain(desc['family'], desc['table'], desc['chain'])
+                           if row['comment'] == desc['comment']]
+                canonical = engine._canonical_shared_text(matches[0]['text'])
             shared.append([desc['family'], desc['table'], desc['chain'], desc['comment'],
-                           engine._canonical_shared_text(matches[0]['text'])])
+                           canonical])
         if descriptors:
             objects.append({'shared_rules': shared})
         return digest(objects)

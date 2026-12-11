@@ -616,7 +616,7 @@ def run_tests(guest: Guest, logger: Log) -> None:
         guest.run_guest(f'unit ({identity}) {cmd}', guest_command, timeout=180)
 
     for frontend in ('nft', 'legacy'):
-        for name, script in (
+        cases = (
             ('check', 'tests/check-engine.py'),
             ('integration', 'tests/integration.py'),
             ('transaction', 'tests/transaction-flows.py'),
@@ -625,7 +625,9 @@ def run_tests(guest: Guest, logger: Log) -> None:
             ('normalized state lifecycle', 'tests/h2-flows.py'),
             ('early barrier packets', 'tests/boot-flows.py'),
             ('legacy handover recovery', 'tests/legacy-flows.py'),
-        ):
+        ) + ((('S2S compatibility migration', 'tests/s2s-compat-flows.py'),)
+             if frontend == 'nft' else ())
+        for name, script in cases:
             command = f'cd {INSTALL_ROOT} && env SUITE_TEST_FRONTEND={frontend} bash tests/isolated-run.sh --root-net {script}'
             # Integration includes real watchdog expiry, kernel writes and
             # traffic for both engines; TCG is slower than hardware KVM.

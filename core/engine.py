@@ -160,6 +160,41 @@ def preflight(policy, previous, live, accept_version_change=False, legacy_owned=
                 require(_chain_exists(family, table, chain),
                         f'Shared routing requires existing nft chain {family}/{table}/{chain}')
                 _require_docker_user_link(family)
+            candidate_compat = [x for x in policy.get('shared_rules', [])
+                                if x.get('format') == 'iptables-nft']
+            if candidate_compat and (previous or {}).get('shared_rules'):
+                require({x['comment']: _rule_semantics(x['text'])
+                         for x in policy['shared_rules']} ==
+                        {x['comment']: _rule_semantics(x['text'])
+                         for x in previous['shared_rules']},
+                        'S2S grant changes require a separate disable and re-enable maintenance flow')
+            previous_compat = {x['comment'] for x in (previous or {}).get('shared_rules', [])
+                               if x.get('format') == 'iptables-nft'}
+            for desc in candidate_compat:
+                native = [row for row in _inventory_chain(desc['family'], 'filter', 'DOCKER-USER')
+                          if row['comment'] == desc['comment']]
+                registered_native = {x['comment'] for x in (previous or {}).get('shared_rules', [])
+                                     if 'format' not in x}
+                require(not native or desc['comment'] in registered_native,
+                        f'Unregistered native S2S marker collision: {desc["comment"]}')
+                if desc['comment'] not in previous_compat:
+                    require(not _compat_exists(desc, live),
+                            f'Unregistered S2S iptables marker collision: {desc["comment"]}')
+            for family in {x['family'] for x in candidate_compat if x['comment'] not in previous_compat}:
+                saved = live['iprules']['4' if family == 'ip' else '6']
+                if _filter_save_incompatible(saved):
+                    result = command(['nft', '-j', '-a', 'list', 'chain', family, 'filter', 'DOCKER-USER'])
+                    try:
+                        entries = json.loads(result.stdout)['nftables']
+                        opaque = [expr['xt'] for item in entries if isinstance(item, dict)
+                                  and isinstance(item.get('rule'), dict)
+                                  for expr in item['rule'].get('expr', [])
+                                  if isinstance(expr, dict) and isinstance(expr.get('xt'), dict)
+                                  and expr['xt'].get('name') == 'comment']
+                    except (ValueError, KeyError, TypeError) as exc:
+                        raise PolicyError('Invalid Docker shared-chain inventory') from exc
+                    require(not opaque,
+                            'Opaque iptables comment rules in incompatible DOCKER-USER; cannot prove S2S ownership')
     else:
         old = (previous or {}).get('families', {})
         for f, tables in policy['families'].items():
@@ -403,6 +438,13 @@ def snapshot(policy, live):
                 snap['objects'].append({**obj, 'text': text})
         rules = []
         for desc in policy.get('shared_rules', []):
+            if desc.get('format') == 'iptables-nft':
+                family = '4' if desc['family'] == 'ip' else '6'
+                require(not _filter_save_incompatible(live['iprules'][family]),
+                        'Cannot snapshot opaque S2S iptables rule')
+                if _compat_exists(desc, live):
+                    rules.append(desc.copy())
+                continue
             found = _inventory_chain(desc['family'], desc['table'], desc['chain'])
             matches = [row for row in found if row['comment'] == desc['comment']]
             require(len(matches) <= 1, f"Ambiguous registered shared rule {desc['comment']}")
@@ -433,13 +475,13 @@ def nft_transaction(target, union, live, rollback=False):
     keys = {(o['family'], o['name']) for p in policies for o in p.get('objects', [])}
     lines = [f'delete table {f} {n}' for f,n in sorted(keys) if (f,n) in live['tables']]
     lines += [o['text'] for o in (target or {}).get('objects', [])]
-    descriptors = _shared_descriptors(*policies)
+    descriptors = [x for x in _shared_descriptors(*policies) if 'format' not in x]
     if descriptors:
         registered = {(x['family'], x['table'], x['chain'], x['comment']): x
-                      for x in _shared_descriptors(union[0] if union else None)}
+                      for x in _shared_descriptors(union[0] if union else None) if 'format' not in x}
         if rollback and len(union) > 1:
             registered.update({(x['family'], x['table'], x['chain'], x['comment']): x
-                               for x in _shared_descriptors(union[1])})
+                               for x in _shared_descriptors(union[1]) if 'format' not in x})
         inventory = {}
         for key in sorted({(x['family'], x['table'], x['chain']) for x in descriptors}):
             inventory[key] = _inventory_chain(*key)
@@ -454,6 +496,8 @@ def nft_transaction(target, union, live, rollback=False):
                         f"Registered shared rule changed: {desc['comment']}")
                 lines.append(f"delete rule {desc['family']} {desc['table']} {desc['chain']} handle {matches[0]['handle']}")
         for desc in (target or {}).get('shared_rules', []):
+            if desc.get('format') == 'iptables-nft':
+                continue
             lines.append(f"insert rule {desc['family']} {desc['table']} {desc['chain']} "
                          f"{_canonical_shared_text(desc['text'])}")
     return '\n'.join(lines) + '\n'
@@ -500,14 +544,98 @@ def _canonical_shared_text(text):
             f'{family} daddr {destination}{state} counter accept comment "{comment}"')
 
 
+def _compat_args(desc):
+    iif, oif, _family, source, destination, reply, comment = _rule_semantics(desc['text'])
+    args = ['-i', iif, '-o', oif, '-s', source, '-d', destination]
+    if reply:
+        args += ['-m', 'conntrack', '--ctdir', 'REPLY', '--ctstate', 'ESTABLISHED,RELATED']
+    return args + ['-m', 'comment', '--comment', comment, '-j', 'ACCEPT']
+
+
+def _compat_rule_semantics(rule, family):
+    """Accept only the exact fields of an iptables-nft-generated S2S grant."""
+    require(rule[:2] == ['-A', 'DOCKER-USER'], 'Invalid S2S iptables chain')
+    values, modules = {}, []
+    allowed = {'-s', '-d', '-i', '-o', '-m', '--ctdir', '--ctstate', '--comment', '-j'}
+    require(len(rule[2:]) % 2 == 0, 'Invalid S2S iptables rule syntax')
+    for key, value in zip(rule[2::2], rule[3::2]):
+        require(key in allowed, 'Unexpected S2S iptables rule option')
+        if key == '-m':
+            modules.append(value)
+        else:
+            require(key not in values, 'Duplicate S2S iptables rule option')
+            values[key] = value
+    reply = '--ctdir' in values or '--ctstate' in values
+    required = {'-s', '-d', '-i', '-o', '--comment', '-j'}
+    if reply:
+        required |= {'--ctdir', '--ctstate'}
+    require(set(values) == required and
+            sorted(modules) == (['comment', 'conntrack'] if reply else ['comment']) and
+            values['-j'] == 'ACCEPT' and
+            (not reply or values['--ctdir'] == 'REPLY' and
+             len(values['--ctstate'].split(',')) == 2 and
+             set(values['--ctstate'].split(',')) == {'ESTABLISHED', 'RELATED'}),
+            'Unsafe S2S iptables rule semantics')
+    try:
+        source = ipaddress.ip_network(values['-s'], strict=False)
+        destination = ipaddress.ip_network(values['-d'], strict=False)
+    except ValueError as exc:
+        raise PolicyError('Invalid S2S iptables address') from exc
+    require(source.version == destination.version == (4 if family == 'ip' else 6),
+            'S2S iptables address family differs')
+    return (values['-i'], values['-o'], family, str(source), str(destination), reply,
+            values['--comment'])
+
+
+def _compat_inventory(live, family):
+    saved = live['iprules']['4' if family == 'ip' else '6']
+    require(not _filter_save_incompatible(saved), 'iptables-nft filter inventory is incompatible')
+    parsed = parse_save(saved)
+    require('DOCKER-USER' in parsed.get('filter', {}).get('chains', {}),
+            'Missing iptables-nft DOCKER-USER inventory')
+    rules = [r for r in parsed['filter']['rules'] if len(r) >= 2 and r[1] == 'DOCKER-USER']
+    rows = []
+    for position, rule in enumerate(rules):
+        comments = [rule[i + 1] for i, token in enumerate(rule[:-1]) if token == '--comment']
+        marked = [c for c in comments if c.startswith('l4d2-suite:s2s:')]
+        if marked:
+            require(len(marked) == 1 and _SHARED_COMMENT.fullmatch(marked[0]),
+                    'Malformed S2S iptables ownership marker')
+            rows.append({'comment': marked[0], 'semantics': _compat_rule_semantics(rule, family),
+                         'position': position})
+    return rows, rules
+
+
+def _compat_exists(desc, live):
+    family = desc['family']
+    saved = live['iprules']['4' if family == 'ip' else '6']
+    if _filter_save_incompatible(saved):
+        cmd = 'iptables-nft' if family == 'ip' else 'ip6tables-nft'
+        result = command([cmd, '-C', 'DOCKER-USER', *_compat_args(desc)], optional=True)
+        return result.returncode == 0
+    rows, _rules = _compat_inventory(live, family)
+    matches = [row for row in rows if row['comment'] == desc['comment']]
+    require(len(matches) <= 1, 'Duplicate S2S iptables ownership marker')
+    if matches:
+        require(matches[0]['semantics'] == _rule_semantics(desc['text']),
+                'Registered S2S iptables rule changed')
+    return bool(matches)
+
+
 def _shared_descriptors(*policies):
     result = []
     for policy in policies:
         if not policy:
             continue
+        seen = set()
         for desc in policy.get('shared_rules', []):
-            require(isinstance(desc, dict) and set(desc) == {'family', 'table', 'chain', 'comment', 'text'},
+            require(isinstance(desc, dict) and set(desc) in (
+                {'family', 'table', 'chain', 'comment', 'text'},
+                {'family', 'table', 'chain', 'comment', 'text', 'format'}),
                     'Invalid shared routing descriptor')
+            require(desc.get('format', 'nft') in ('nft', 'iptables-nft') and
+                    ('format' not in desc or desc['format'] == 'iptables-nft'),
+                    'Invalid shared routing representation')
             require(isinstance(desc['comment'], str) and isinstance(desc['family'], str)
                     and desc['family'] in ('ip', 'ip6') and desc['table'] == 'filter'
                     and desc['chain'] == 'DOCKER-USER' and _SHARED_COMMENT.fullmatch(desc['comment']),
@@ -519,6 +647,10 @@ def _shared_descriptors(*policies):
             semantics = _rule_semantics(text)
             require(semantics[2] == desc['family'] and semantics[6] == desc['comment'],
                     'Shared routing rule and descriptor differ')
+            require('format' not in desc or semantics[5],
+                    'iptables-nft shared representation is only for S2S replies')
+            require(desc['comment'] not in seen, 'Duplicate shared routing marker in one policy')
+            seen.add(desc['comment'])
             result.append(desc)
     by_marker = {}
     for desc in result:
@@ -526,7 +658,8 @@ def _shared_descriptors(*policies):
         require(key not in by_marker or _rule_semantics(by_marker[key]['text']) == _rule_semantics(desc['text']),
                 f"Shared routing marker collision: {desc['comment']}")
         by_marker[key] = desc
-    return list(by_marker.values())
+    return list({(x['family'], x['table'], x['chain'], x['comment'], x.get('format', 'nft')): x
+                 for x in result}.values())
 
 
 def _chain_exists(family, table, chain):
@@ -576,8 +709,9 @@ def _require_docker_user_link(family):
 
 
 def _require_shared_order(descriptors):
+    compat_families = {x['family'] for x in descriptors if x.get('format') == 'iptables-nft'}
     groups = {}
-    for desc in descriptors:
+    for desc in (x for x in descriptors if x['family'] not in compat_families):
         groups.setdefault((desc['family'], desc['table'], desc['chain']), set()).add(desc['comment'])
     for (family, table, chain), expected in groups.items():
         rows = _inventory_chain(family, table, chain)
@@ -595,6 +729,21 @@ def _require_shared_order(descriptors):
                 require(not re.search(r'(?:^|\s)(?:accept|drop|reject|return|jump|goto)(?:\s|$)', match[1]),
                         f'Readiness: foreign terminal rule precedes shared routing in {family}/{table}/{chain}')
             index += 1
+    compat_groups = {}
+    for desc in (x for x in descriptors if x['family'] in compat_families):
+        compat_groups.setdefault(desc['family'], set()).add(desc['comment'])
+    for family, expected in compat_groups.items():
+        live = {'iprules': {'4' if family == 'ip' else '6':
+                           command(['iptables-nft-save' if family == 'ip' else 'ip6tables-nft-save',
+                                    '-t', 'filter']).stdout}}
+        rows, rules = _compat_inventory(live, family)
+        own = [row['position'] for row in rows if row['comment'] in expected]
+        require(len(own) == len(expected), 'Readiness: S2S iptables ownership is ambiguous')
+        last = max(own)
+        for index, rule in enumerate(rules[:last]):
+            if index not in own:
+                require(not any(token in ('-j', '--jump', '-g', '--goto') for token in rule[2:]),
+                        'Readiness: foreign terminal rule precedes S2S iptables grants')
 
 
 def _inventory_chain(family, table, chain):
@@ -671,7 +820,29 @@ def ip_transaction(target, union, live, f):
 def prepare(target, union, live, *, rollback=False):
     backend = target['backend'] if target else next(p['backend'] for p in union if p)
     if backend == 'nftables':
-        return TransactionBatch([('nft', nft_transaction(target, union, live, rollback=rollback))])
+        target_compat = [x for x in _shared_descriptors(target) if x.get('format') == 'iptables-nft']
+        known_compat = [x for x in _shared_descriptors(*union) if x.get('format') == 'iptables-nft']
+        wanted = {(x['family'], x['comment']) for x in target_compat}
+        add = [x for x in target_compat if not _compat_exists(x, live)]
+        remove = [x for x in known_compat if (x['family'], x['comment']) not in wanted
+                  and _compat_exists(x, live)]
+        def restore_rules(descriptors, action):
+            result = []
+            for family in ('ip', 'ip6'):
+                selected = [x for x in descriptors if x['family'] == family]
+                if selected:
+                    lines = ['*filter']
+                    for desc in selected:
+                        prefix = ['-I', 'DOCKER-USER', '1'] if action == 'add' else ['-D', 'DOCKER-USER']
+                        lines.append(quote_args([*prefix, *_compat_args(desc)]))
+                    lines.append('COMMIT')
+                    cmd = 'iptables-nft-restore' if family == 'ip' else 'ip6tables-nft-restore'
+                    result.append((cmd, '\n'.join(lines) + '\n'))
+            return result
+        stage = restore_rules(add, 'add')
+        cleanup = restore_rules(remove, 'remove')
+        nft = ('nft', nft_transaction(target, union, live, rollback=rollback))
+        return TransactionBatch((cleanup + [nft]) if target is None else (stage + [nft] + cleanup))
     result = []
     for f in ('4', '6'):
         result += [(ipcmd(f, '-restore'), t) for t in ip_transaction(target, union, live, f)]
@@ -696,6 +867,12 @@ def require_owned_present(policy, live):
     if policy['backend'] == 'nftables':
         require(all((o['family'],o['name']) in live['tables'] for o in policy['objects']), 'Partial operation requires all registered tables to exist')
         for desc in _shared_descriptors(policy):
+            if desc.get('format') == 'iptables-nft':
+                family = '4' if desc['family'] == 'ip' else '6'
+                require(not _filter_save_incompatible(live['iprules'][family])
+                        and _compat_exists(desc, live),
+                        f"Readiness: S2S iptables rule missing or changed: {desc['comment']}")
+                continue
             matches = [x for x in _inventory_chain(desc['family'], desc['table'], desc['chain'])
                        if x['comment'] == desc['comment']]
             require(len(matches) == 1 and _rule_semantics(matches[0]['text']) == _rule_semantics(desc['text']),

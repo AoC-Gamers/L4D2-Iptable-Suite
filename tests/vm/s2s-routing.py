@@ -164,8 +164,8 @@ def firewall_snapshot():
 
 
 def shared_lines():
-    return [line for line in chain_rules(nft_chain('ip', 'filter', 'DOCKER-USER'))
-            if OWN_PREFIX in line]
+    return [line for line in docker.run(['iptables-nft-save', '-t', 'filter']).stdout.splitlines()
+            if line.startswith('-A DOCKER-USER ') and OWN_PREFIX in line]
 
 
 def foreign_rule_lines():
@@ -175,10 +175,13 @@ def foreign_rule_lines():
 
 def assert_shared_precedes_foreign(foreign_handle_line):
     lines = chain_rules(nft_chain('ip', 'filter', 'DOCKER-USER'))
-    own = [i for i, line in enumerate(lines) if OWN_PREFIX in line]
-    foreign = [i for i, line in enumerate(lines) if line == foreign_handle_line]
+    require(foreign_handle_line in lines, 'Foreign DOCKER-USER handle moved or changed')
+    saved = [line for line in docker.run(['iptables-nft-save', '-t', 'filter']).stdout.splitlines()
+             if line.startswith('-A DOCKER-USER ')]
+    own = [i for i, line in enumerate(saved) if OWN_PREFIX in line]
+    foreign = [i for i, line in enumerate(saved) if FOREIGN_COMMENT in line]
     require(len(own) == 2, f'Expected exactly two owned S2S rules, got {len(own)}: {lines!r}')
-    require(len(foreign) == 1, f'Original foreign DOCKER-USER rule handle moved/changed: {lines!r}')
+    require(len(foreign) == 1, f'Original foreign DOCKER-USER rule missing from iptables-save: {saved!r}')
     require(max(own) < foreign[0], 'Owned S2S grants were not inserted before Docker-USER drop')
 
 
@@ -196,7 +199,7 @@ def nat_masquerade_count():
 
 
 def timed_shared_nat_rollback(suite, state, timeout=15):
-    """Expire an unconfirmed wider S2S candidate after its applicator exits."""
+    """Expire an unconfirmed NAT alias while retaining the same S2S grants."""
     sys.path.insert(0, str(suite))
     from core.store import Store
 
@@ -214,8 +217,11 @@ def timed_shared_nat_rollback(suite, state, timeout=15):
         '--set', 'CONTAINER_POLICY=off', '--set', 'IPTABLES_FRONTEND=nft',
         '--set', 'OVPNS2S_INTERFACE=tun-test', '--set', 'OVPNS2S_LOCAL_INTERFACE=l4s-vm0',
         '--set', f'OVPNS2S_LOCAL_SUBNETS={LAN_CIDR}',
-        '--set', f'OVPNS2S_REMOTE_SUBNETS={VPN_CIDR},10.9.0.0/24',
+        '--set', f'OVPNS2S_REMOTE_SUBNETS={VPN_CIDR}',
         '--set', 'OVPNS2S_ENABLE_NAT=true', '--set', 'OVPNS2S_ALLOW_LAN=true',
+        '--set', f'OVPNS2S_ROUTER_REAL_IP={LAN_PEER}',
+        '--set', 'OVPNS2S_ROUTER_ALIAS_IP=198.18.0.250',
+        '--set', 'OVPNS2S_ROUTER_ALIAS_SNAT=true',
     ]
     docker.assert_guest_guard()
     applied = docker.run(args, timeout=40)
@@ -223,11 +229,11 @@ def timed_shared_nat_rollback(suite, state, timeout=15):
             f'Timed candidate was not left unconfirmed: {applied.stdout!r}')
     pending = store.get('pending')
     require(pending and pending['candidate'].get('shared_rules')
-            and len(pending['candidate']['shared_rules']) == 4,
-            'Unconfirmed candidate journal does not contain all four shared S2S grants')
+            and len(pending['candidate']['shared_rules']) == 2,
+            'Unconfirmed candidate journal changed the two shared S2S grants')
     token = pending['token']
-    require(len(shared_lines()) == 4,
-            f'Unconfirmed candidate did not install four shared rules: {shared_lines()!r}')
+    require(len(shared_lines()) == 2,
+            f'Unconfirmed candidate changed S2S shared-rule count: {shared_lines()!r}')
     require(nat_masquerade_count() == 2,
             'Unconfirmed candidate did not install its additional S2S NAT rule')
     require(len(foreign_rule_lines()) == 1,
@@ -246,7 +252,7 @@ def timed_shared_nat_rollback(suite, state, timeout=15):
     require(store.get('current') == baseline,
             'Watchdog rollback did not restore the exact prior confirmed S2S policy')
     require(len(shared_lines()) == 2,
-            f'Watchdog rollback did not remove only candidate shared rules: {shared_lines()!r}')
+            f'Watchdog rollback did not retain the two S2S grants: {shared_lines()!r}')
     require(nat_masquerade_count() == baseline_nat,
             'Watchdog rollback did not restore the baseline S2S NAT rule set')
     require(len(foreign_rule_lines()) == 1,
