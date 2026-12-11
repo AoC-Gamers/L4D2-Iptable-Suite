@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import engine
 from core.compiler import generate
 from core.config import Configuration
+from core.store import Store
 
 
 assert os.readlink('/proc/self/ns/net') != os.environ['SUITE_HOST_NETNS']
@@ -85,4 +86,10 @@ live = engine.inspect('nftables')
 rows, _ = engine._compat_inventory(live, 'ip')
 assert not rows
 assert engine.docker_forward_diagnostic(live, ('4',))['ok']
-print('S2S COMPAT KERNEL PASS: upgrade, serialization, ownership, rollback, disable')
+store = Store(os.environ['SUITE_TEST_STATE'])
+with store.lock():
+    assert store.apply_locked(candidate, local=True) is None
+    assert store.get('current')['schema'] == 4
+    assert store.apply_locked({**candidate, 'disabled': True}, local=True) is None
+    assert store.get('current') is None
+print('S2S COMPAT KERNEL PASS: upgrade, serialization, ownership, rollback, disable, store lifecycle')
