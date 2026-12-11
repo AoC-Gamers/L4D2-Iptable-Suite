@@ -96,16 +96,19 @@ no amplía la aplicación ordinaria ni importa layouts ambiguos.
 `NF_TABLE_NAME` se respeta; las tablas NAT derivan de ese nombre (`_nat4`/`_nat6`).
 
 Para el paso S2S explícito hacia LAN, nftables registra además los descriptores
-`shared_rules` del bundle. El inventario de `DOCKER-USER` acepta únicamente reglas
-con comentario exacto `l4d2-suite:s2s:<id>` cuya forma y semántica coinciden con el
-descriptor registrado; consulta handles y aborta ante comentarios no registrados,
-semántica alterada o handles ambiguos. No adopta reglas por nombre/comentario. El
-batch elimina las reglas propias reconocidas por handle e inserta las candidatas
-junto con el reemplazo de tablas. El snapshot registra solo reglas compartidas
-reconocidas, y rollback restaura esas reglas previas y elimina las candidatas
-reconocidas por la suite. Reglas ajenas quedan fuera de la transacción. Esta
-extensión produce bundle de política schema 3 solo cuando hay `shared_rules`;
-schemas 1 y 2 sin esas reglas conservan el flujo previo.
+`shared_rules` del bundle. Schema 3 conserva las reglas nativas anteriores para
+snapshot/rollback. Schema 4 deja el permiso directo nativo e inserta el retorno
+mediante `iptables-nft-restore`, con comentario y condición conntrack exactos.
+Primero añade el retorno compatible; el batch nftables reemplaza las tablas
+propias y retira el retorno nativo anterior. Ambas reglas de retorno tienen los
+mismos permisos durante esa transición. La verificación posterior exige que
+`iptables-nft-save` exporte `filter` y que la regla propia sea única y exacta.
+Si falla, el journal restaura schema 3 y retira la regla compatible. Desactivar
+retira primero el retorno compatible y después los objetos propios. No se vacía
+DOCKER-USER ni se adoptan reglas ajenas. Esta transición usa dos transacciones
+del motor, no un único batch nftables; el watchdog y el rollback cubren ambas.
+Un cambio de permisos S2S requiere una desactivación y reactivación separadas.
+Schemas 1 y 2 sin reglas compartidas conservan el flujo anterior.
 
 La [entrega heredada](../migration/legacy-handover.md) también admite un manifiesto
 explícito schema 2 con una tabla `inet` de filtro y tablas NAT `ip`/`ip6` revisadas.

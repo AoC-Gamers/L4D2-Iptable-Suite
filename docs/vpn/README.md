@@ -95,11 +95,14 @@ combinación soportada en [capacidades](../firewall/backends.md).
 
 El escritor común inserta solamente sus reglas identificadas en DOCKER-USER y
 las conserva en el journal de confirmación/rollback. La cadena debe existir:
-no se crea ni se repara Docker. El reemplazo de tablas propias y de esas reglas
-ocurre en un solo batch nftables. Readiness incluye su contenido. Desactivar o
-revertir retira exclusivamente reglas registradas de la suite, sin vaciar la
-cadena compartida ni modificar su política. Los bundles que las requieren usan
-schema 3: versiones anteriores deben rechazarlos, no cargar solo las tablas.
+no se crea ni se repara Docker. El permiso directo sigue en el batch nftables;
+el retorno se inserta con `iptables-nft-restore` antes de retirar la versión
+nativa anterior. Readiness comprueba los dos permisos, su orden y la exportación
+de `filter`. Desactivar o revertir retira exclusivamente reglas registradas de la
+suite, sin vaciar la cadena compartida ni modificar su política. Los bundles
+nuevos usan schema 4; schema 3 permanece legible para rollback. Un cambio de
+prefijos/interfaces S2S requiere desactivar y volver a activar en mantenimiento,
+en vez de mezclar dos conjuntos de permisos durante una transacción.
 
 El arranque necesita Docker antes del restore y los drop-ins de guard/restore
 indicados en [arranque](../boot/README.md). Guardar el bundle no instala unidades.
