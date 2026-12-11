@@ -34,6 +34,13 @@ antes de escribir; no repara ni reinicia Docker. En Docker nftables no hay
 DOCKER-USER: nftables nativo integra una tabla propia con prioridad previa.
 Un ACCEPT de cadena base nftables todavía puede ser descartado por otra cadena base.
 
+Si `iptables-nft-save` indica que la tabla `filter` es incompatible, su salida omite
+la tabla aunque las cadenas sigan presentes en el kernel. `diagnose` consulta
+entonces `nft` directamente, muestra sólo las cadenas y el salto que pudo confirmar,
+y marca `iptables_save_compatible=false` y `ok=false`. Una cadena no comprobable
+figura como `unknown`, no como ausente. Este estado requiere revisión antes de
+depender de herramientas Docker/iptables que listan o exportan la tabla.
+
 Ensaya [tráfico publicado/retorno](../testing/docker.md) en VM y aplica con
 [timer y rollback](../firewall/transactions.md). Si preflight falla, conserva
 la política y diagnostica frontend/topología; no muevas reglas ajenas para ocultarlo.

@@ -79,6 +79,16 @@ respuesta. No crea ni repara cadenas Docker, no da acceso a otras redes y no añ
 un ACCEPT general. Es independiente de `OVPNS2S_ENABLE_NAT`; el permiso no deduce
 ni concede por sí mismo NAT.
 
+La implementación S2S actual añade una condición nativa `ct direction reply ct state`
+dentro de `DOCKER-USER` administrada por `iptables-nft`. En el frontend
+1.8.10 comprobado, `iptables-nft-save` deja de exportar toda la tabla `filter` y
+`iptables-nft -S DOCKER-USER` falla, aunque `nft` y el kernel conservan las reglas.
+`diagnose` informa la incompatibilidad y comprueba la topología por `nft`; esa
+comprobación no restablece la interoperabilidad. No elimines la condición de
+conntrack ni la regla compartida en el host para hacer pasar el diagnóstico:
+debilitaría el permiso de retorno S2S. Una migración debe conservar la condición,
+propiedad exacta, orden y rollback y probar Docker real antes de aplicarse.
+
 ## Docker
 
 | Suite / Docker | Integración y estado |

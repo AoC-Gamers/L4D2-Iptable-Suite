@@ -50,6 +50,10 @@ qué frontend usa Docker y qué frontend será seleccionado (`IPTABLES_FRONTEND`
 no infieras integración por la sola presencia de `DOCKER-USER` o por el nombre de
 una tabla. `doctor` es útil para inspeccionar versiones y objetos reconocidos,
 pero requiere root y puede recuperar una transacción vencida.
+Si `iptables-nft-save` indica que la tabla `filter` es incompatible, no interpretes
+su omisión como ausencia de `FORWARD` o `DOCKER-USER`: consulta el resultado de
+`diagnose`, que lee esas cadenas con `nft` sin recuperar el journal. El informe
+marca la incompatibilidad y deja en `unknown` lo que no pudo comprobar.
 
 ## Pruebas de motor y tráfico
 
