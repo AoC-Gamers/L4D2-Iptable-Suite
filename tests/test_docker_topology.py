@@ -1,8 +1,11 @@
 #!/usr/bin/python3
 """Structural Docker iptables integration checks; no kernel access."""
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import engine
@@ -21,6 +24,50 @@ def topology(rules4='', rules6=''):
 
 class DockerTopologyTests(unittest.TestCase):
     valid = '-A FORWARD -m comment --comment docker-hook -j DOCKER-USER\n-A FORWARD -m conntrack --ctstate DNAT -j ACCEPT'
+
+    def test_incompatible_save_uses_direct_nft_inventory_without_false_absence(self):
+        incompatible = "# Table `filter' is incompatible, use 'nft' tool.\n"
+        def nft_chain(name):
+            items = [{'chain': {'family': 'ip', 'table': 'filter', 'name': name}}]
+            if name == 'FORWARD':
+                items += [{'rule': {'family': 'ip', 'table': 'filter', 'chain': name,
+                                    'expr': [{'counter': None}, {'jump': {'target': 'DOCKER-USER'}}]}},
+                          {'rule': {'family': 'ip', 'table': 'filter', 'chain': name,
+                                    'expr': [{'jump': {'target': 'DOCKER-FORWARD'}}]}}]
+            return json.dumps({'nftables': items})
+        def fake_command(argv, **_kwargs):
+            if argv == ['nft', '-j', 'list', 'tables']:
+                value = json.dumps({'nftables': []})
+            elif argv == ['nft', '--version']:
+                value = 'nftables v1.0.9\n'
+            elif argv[0] in ('iptables', 'ip6tables') and argv[-1] == '--version':
+                value = argv[0] + ' v1.8.10 (nf_tables)\n'
+            elif argv[0] == 'iptables-nft-save':
+                value = incompatible
+            elif argv[0] == 'ip6tables-nft-save':
+                value = '*filter\n:FORWARD DROP [0:0]\nCOMMIT\n'
+            elif argv[:5] == ['nft', '-j', '-s', 'list', 'chain']:
+                value = nft_chain(argv[-1])
+            else:
+                raise AssertionError(argv)
+            return SimpleNamespace(returncode=0, stdout=value)
+        with patch.object(engine, 'command', side_effect=fake_command):
+            live = engine.inspect('nftables')
+        self.assertEqual(live['docker'], 'iptables')
+        family = engine.docker_forward_diagnostic(live, ('4',))['families']['4']
+        self.assertFalse(family['ok'])
+        self.assertEqual(family['forward_chain'], 'present')
+        self.assertEqual(family['docker_user_chain'], 'present')
+        self.assertEqual(family['forward_link_position'], 1)
+        self.assertEqual(family['forward_link_count'], 1)
+        self.assertFalse(family['iptables_save_compatible'])
+        self.assertIn('cannot serialize filter', family['errors'][0])
+
+    def test_incompatible_save_without_nft_inventory_reports_unknown(self):
+        live = {'iprules': {'4': "# Table `filter' is incompatible, use 'nft' tool.\n"}}
+        family = engine.docker_forward_diagnostic(live, ('4',))['families']['4']
+        self.assertEqual((family['forward_chain'], family['docker_user_chain']), ('unknown', 'unknown'))
+        self.assertNotIn('absent', ' '.join(family['errors']))
 
     def test_nft_load_cannot_claim_boot_guard_table_but_disable_can_retire_it(self):
         reserved = {'family': 'inet', 'name': BOOT_GUARD_TABLE, 'text': ''}

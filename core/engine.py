@@ -38,6 +38,10 @@ def ipcmd(f, suffix=''):
     return base + ('' if _frontend == 'auto' else '-' + _frontend) + suffix
 
 
+def _filter_save_incompatible(text):
+    return bool(re.search(r"(?m)^# Table [`']filter' is incompatible\b", text))
+
+
 def inspect(backend, frontend='auto'):
     global _frontend
     _frontend = frontend
@@ -52,10 +56,20 @@ def inspect(backend, frontend='auto'):
         # Pin binaries for this operation instead of rereading mutable alternatives.
         _frontend = effective
     iprules = {str(f): command([ipcmd(f, '-save')]).stdout for f in (4, 6)}
+    nft_docker_chains = {}
+    if effective == 'nft':
+        for family, name in (('4', 'ip'), ('6', 'ip6')):
+            if _filter_save_incompatible(iprules[family]):
+                nft_docker_chains[family] = {}
+                for chain in ('FORWARD', 'DOCKER-USER'):
+                    result = command(['nft', '-j', '-s', 'list', 'chain', name, 'filter', chain], optional=True)
+                    nft_docker_chains[family][chain] = result.stdout if result.returncode == 0 else None
     docker_nf = any(n == 'docker-bridges' for _, n in nt)
-    docker_ip = any(':DOCKER-USER ' in text for text in iprules.values())
+    docker_ip = (any(':DOCKER-USER ' in text for text in iprules.values())
+                 or any(chains.get('DOCKER-USER') is not None for chains in nft_docker_chains.values()))
     docker = 'mixed' if docker_nf and docker_ip else 'nftables' if docker_nf else 'iptables' if docker_ip else 'none'
     return {'tables': nt, 'versions': versions, 'frontend': effective, 'iprules': iprules, 'docker': docker,
+            'nft_docker_chains': nft_docker_chains,
             'nft_version': command(['nft', '--version']).stdout.strip()}
 
 
@@ -255,11 +269,21 @@ def docker_forward_diagnostic(live, families=('4', '6'), previous=None):
     Docker's FORWARD chain must reach DOCKER-USER through one unconditional,
     first rule. When a registered suite hook is already installed there, it must
     remain the unique first rule in DOCKER-USER. The function only inspects the
-    supplied iptables-save snapshots; it never repairs topology.
+    supplied snapshots; it never repairs topology. An incompatible iptables-save
+    filter table is reported separately from missing kernel chains.
     """
     report = {'ok': True, 'families': {}, 'errors': []}
     for family in families:
-        parsed = parse_save(live.get('iprules', {}).get(str(family), ''))
+        family = str(family)
+        saved = live.get('iprules', {}).get(family, '')
+        if _filter_save_incompatible(saved):
+            status = _incompatible_filter_diagnostic(
+                live.get('nft_docker_chains', {}).get(family, {}),
+                'ip' if family == '4' else 'ip6')
+            report['families'][family] = status
+            report['errors'].extend(f'IPv{family}: {message}' for message in status['errors'])
+            continue
+        parsed = parse_save(saved)
         rules = parsed.get('filter', {}).get('rules', [])
         chains = parsed.get('filter', {}).get('chains', {})
         forward = [rule for rule in rules if len(rule) >= 2 and rule[1] == 'FORWARD']
@@ -300,12 +324,63 @@ def docker_forward_diagnostic(live, families=('4', '6'), previous=None):
             'forward_link_count': len(links),
             'forward_link_position': links[0][0] + 1 if links else None,
             'suite_hook_target': own_target,
+            'iptables_save_compatible': True,
             'errors': errors,
         }
-        report['families'][str(family)] = status
+        report['families'][family] = status
         report['errors'].extend([f'IPv{family}: {message}' for message in errors])
     report['ok'] = not report['errors']
     return report
+
+
+def _incompatible_filter_diagnostic(chains, nft_family):
+    """Describe only topology confirmed by direct nft reads, never infer absence."""
+    state = {}
+    entries = {}
+    for chain in ('FORWARD', 'DOCKER-USER'):
+        raw = chains.get(chain)
+        try:
+            parsed = json.loads(raw)['nftables'] if raw is not None else []
+            matches = [item['chain'] for item in parsed if isinstance(item, dict)
+                       and isinstance(item.get('chain'), dict)
+                       and item['chain'].get('family') == nft_family
+                       and item['chain'].get('table') == 'filter'
+                       and item['chain'].get('name') == chain]
+            state[chain] = 'present' if len(matches) == 1 else 'unknown'
+            entries[chain] = parsed if len(matches) == 1 else []
+        except (ValueError, KeyError, TypeError):
+            state[chain], entries[chain] = 'unknown', []
+    forward = [item['rule'] for item in entries['FORWARD'] if isinstance(item, dict)
+               and isinstance(item.get('rule'), dict)
+               and item['rule'].get('family') == nft_family
+               and item['rule'].get('table') == 'filter'
+               and item['rule'].get('chain') == 'FORWARD']
+    links = []
+    for index, rule in enumerate(forward):
+        expr = rule.get('expr')
+        if not isinstance(expr, list):
+            continue
+        jumps = [item['jump'] for item in expr if isinstance(item, dict)
+                 and isinstance(item.get('jump'), dict)
+                 and item['jump'].get('target') == 'DOCKER-USER']
+        if jumps:
+            unconditional = len(jumps) == 1 and all(
+                isinstance(item, dict) and (set(item) == {'counter'} or
+                                                item == {'jump': {'target': 'DOCKER-USER'}})
+                for item in expr)
+            links.append((index, unconditional))
+    errors = ['iptables-save cannot serialize filter (native nft expression in an iptables-nft table)']
+    if state['FORWARD'] == 'unknown' or state['DOCKER-USER'] == 'unknown':
+        errors.append('direct nft chain inventory is unavailable or invalid')
+    elif len(links) != 1:
+        errors.append(f'expected one FORWARD jump to DOCKER-USER, found {len(links)}')
+    elif links[0] != (0, True):
+        errors.append('FORWARD must jump unconditionally to DOCKER-USER first')
+    return {'ok': False, 'forward_chain': state['FORWARD'],
+            'docker_user_chain': state['DOCKER-USER'],
+            'forward_link_count': len(links) if state['FORWARD'] == 'present' else None,
+            'forward_link_position': links[0][0] + 1 if links else None,
+            'suite_hook_target': None, 'iptables_save_compatible': False, 'errors': errors}
 
 
 def actual_hooks(policy, live):
