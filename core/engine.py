@@ -324,7 +324,7 @@ def docker_forward_diagnostic(live, families=('4', '6'), previous=None):
             'forward_link_count': len(links),
             'forward_link_position': links[0][0] + 1 if links else None,
             'suite_hook_target': own_target,
-            'iptables_save_compatible': True,
+            'iptables_save_compatible': True if 'filter' in parsed else None,
             'errors': errors,
         }
         report['families'][family] = status
