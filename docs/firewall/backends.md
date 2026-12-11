@@ -38,6 +38,17 @@ negación explícita de tráfico IPv6 de servicios/reenvío con excepciones ICMP
 necesarias para el host. No garantiza conectividad saliente IPv6: los retornos no
 ICMPv6 también se bloquean. Requiere una decisión consciente del operador.
 
+La negación IPv6 en `INPUT` se evalúa antes de la aceptación general de conexiones
+establecidas; por eso puede cortar respuestas de conexiones IPv6 iniciadas por el
+host, además de SSH/web IPv6 entrante. En `FORWARD` bloquea el tráfico IPv6 de
+contenedores y rutas/VPN que atraviesen esta política. No modifica `OUTPUT` ni
+deshabilita IPv6 en el kernel: las direcciones, rutas, `::1` y la configuración
+local siguen existiendo. El núcleo acepta antes los errores ICMPv6 necesarios,
+Neighbor Discovery y loopback dirigidos al host, pero no preserva el reenvío IPv6.
+Con nftables y `FAMILY_POLICY=dual`, el cierre específico de juego afecta sólo
+los puertos UDP de GameServer/SourceTV y los puertos TCP de juego configurados;
+cualquier otro servicio IPv6 que comparta esos puertos también quedaría cerrado.
+
 Los grants de routing soportan ambas familias. NAT VPN requiere que los prefijos
 de origen/destino de una adaptación tengan la misma familia; una lista NAT mixta
 se rechaza al generar, no se expande silenciosamente. Alias de router sólo IPv4.
