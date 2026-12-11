@@ -102,6 +102,8 @@ La traducción input 0/1/2 ocurre una vez; no se usa en partial/remove.
 | `L4D2_GAMESERVER_UDP_PORTS` | puerto/lista | `27015` | `27015` | `geo_country_filter`, `l4d2_a2s_filters`, `l4d2_packet_validation`, `l4d2_udp_base` |
 | `L4D2_LOGIN_BURST` | entero | `16` | `16` | `l4d2_a2s_filters` |
 | `L4D2_LOGIN_RATE` | entero | `4` | `4` | `l4d2_a2s_filters` |
+| `L4D2_OOB_GLOBAL_BURST` | entero | `960` | `960` | `l4d2_a2s_filters` |
+| `L4D2_OOB_GLOBAL_RATE` | entero | `240` | `240` | `l4d2_a2s_filters` |
 | `L4D2_SOURCETV_UDP_PORTS` | puerto/lista | `27020` | `27020` | `geo_country_filter`, `l4d2_a2s_filters`, `l4d2_packet_validation`, `l4d2_udp_base` |
 | `LOG_PREFIX_A2S_INFO` | prefijo log | `A2S_INFO_FLOOD:` | `A2S_INFO_FLOOD:` | `l4d2_a2s_filters` |
 | `LOG_PREFIX_A2S_PLAYERS` | prefijo log | `A2S_PLAYERS_FLOOD:` | `A2S_PLAYERS_FLOOD:` | `l4d2_a2s_filters` |
@@ -147,6 +149,8 @@ La traducción input 0/1/2 ocurre una vez; no se usa en partial/remove.
 | `OVPNSRV_ROUTER_ALIAS_IP` | IPv4 | ausente | vacío | `openvpn_server` |
 | `OVPNSRV_ROUTER_REAL_IP` | IPv4 | ausente | vacío | `openvpn_server` |
 | `OVPNSRV_SUBNET` | IP/CIDR/lista | `10.8.0.0/24` | `10.8.0.0/24` | `openvpn_server` |
+| `SOURCETV_OOB_GLOBAL_BURST` | entero | `960` | `960` | `l4d2_a2s_filters` |
+| `SOURCETV_OOB_GLOBAL_RATE` | entero | `240` | `240` | `l4d2_a2s_filters` |
 | `SOURCETV_UDP_NEW_GLOBAL_BURST` | entero | ausente | ausente | `l4d2_udp_base` |
 | `SOURCETV_UDP_NEW_GLOBAL_RATE` | entero | ausente | ausente | `l4d2_udp_base` |
 | `SOURCETV_UDP_NEW_SRC_BURST` | entero | ausente | ausente | `l4d2_udp_base` |
@@ -170,6 +174,11 @@ La traducción input 0/1/2 ocurre una vez; no se usa en partial/remove.
 
 - `SOURCETV_UDP_NEW_SRC_RATE/BURST` y `SOURCETV_UDP_NEW_GLOBAL_RATE/BURST` heredan
   UDP NEW si ausentes; no tienen un literal propio en metadata.
+- `L4D2_OOB_GLOBAL_RATE/BURST` declaran `240`/`960`, pero heredan los valores
+  efectivos `UDP_NEW_GLOBAL_RATE/BURST` salvo override explícito. El límite
+  compartido cubre los tipos de conexión sin estado antes de los límites por clase.
+- `SOURCETV_OOB_GLOBAL_RATE/BURST` heredan los valores efectivos
+  `SOURCETV_UDP_NEW_GLOBAL_RATE/BURST` salvo override explícito y usan otra cuota.
 - `NFT_LOGIN_METER_TIMEOUT` declara `1s`, pero rate4/burst16 exige `4s`; si no se
   especifica, se amplía. SSH/web/A2S/UDP NEW también se ajustan a recarga completa.
   Un timeout explícito insuficiente falla; no se corrige silenciosamente.

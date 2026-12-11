@@ -14,9 +14,9 @@ según su documentación oficial. Versiones y límites en [aprobación y evidenc
 | Capacidad | nftables nativo | iptables-nft | iptables-legacy |
 |---|---|---|---|
 | Host mínimo / SSH / web doble pila | Implementado; tráfico real | Implementado; tráfico real | Implementado; tráfico real en VM |
-| Juego UDP, A2S, Steam Group, login, TV | IPv4/IPv6; tráfico sintético real | IPv4; tráfico sintético real | IPv4; tráfico sintético real en VM |
-| Juego dual pila | Sí | Rechazado: matcher u32 IPv4 | Rechazado: matcher u32 IPv4 |
-| Alternativa juego IPv4 | `FAMILY_POLICY=ipv4-block-ipv6` | Obligatoria | Obligatoria |
+| Juego UDP, A2S, Steam Group, login, TV | IPv4; IPv6 de juego cerrado, resto del host puede seguir dual | IPv4; tráfico sintético real | IPv4; tráfico sintético real en VM |
+| Host dual con juego IPv4 | Sí: `FAMILY_POLICY=dual` conserva web/SSH IPv6 | No: matcher u32 IPv4 | No: matcher u32 IPv4 |
+| Bloqueo IPv6 de todo el host | `FAMILY_POLICY=ipv4-block-ipv6` opcional | Obligatorio con juego | Obligatorio con juego |
 | SSH por origen / web por origen+puerto | Meter por familia, timeout, capacidad | Hashlimit por familia, timeout, capacidad | Hashlimit por familia; capacidad efectiva probada en VM |
 | Logs acotados + descarte independiente | Límite escalar por regla | `limit` por regla | Mismo emisor |
 | Reenvío nativo / VPN sin Docker | Grants v4/v6 probados con tráfico | Grants v4/v6 probados con tráfico | Grants v4/v6 probados con tráfico en VM |
@@ -44,7 +44,8 @@ se rechaza al generar, no se expande silenciosamente. Alias de router sólo IPv4
 SSH/web usan origen+puerto como clave; UDP establecido usa origen+puerto origen+
 puerto destino; A2S usa origen+destino puerto y login añade IP destino. Límites
 globales adicionales de UDP NEW son explícitos y separados del presupuesto por
-origen. No hay límite SSH global adicional oculto.
+origen. Los datagramas de juego con cabecera `0xFFFFFFFF` comparten además un
+presupuesto por puerto antes de la clasificación. No hay límite SSH global adicional oculto.
 
 `HOST_SERVICES`, `CONTAINER_POLICY` y `ROUTED_POLICY` son independientes. Por defecto
 el reenvío se descarta. Un host web junto a Docker debe declarar grants de contenedores

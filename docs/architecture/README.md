@@ -43,7 +43,7 @@ puertos públicos/internos y validan DNAT. NAT por sí solo no autoriza tráfico
 El núcleo posee setup/finalize, loopback, controles ICMP/ICMPv6, transacciones y
 registro de objetos. Los módulos de juego se seleccionan como grupo con validación,
 A2S y UDP base. SourceTV se separa de login GameServer. `nftables` compara longitud
-del datagrama UDP y puede aplicar política dual; `iptables` juego requiere
+del datagrama UDP y permite un host dual con juego IPv4; `iptables` juego requiere
 `FAMILY_POLICY=ipv4-block-ipv6`. Meter/hashlimit tienen capacidad limitada por
 `STATE_CAPACITY` y timeouts; los registros de descarte están separados de los
 presupuestos de rate limit.

@@ -35,10 +35,12 @@ concede filtrado. Los grants y su tuple DNAT se documentan únicamente en la gu�
 
 ## Familias y estado
 
-`FAMILY_POLICY=dual` genera IPv4/IPv6. Juego iptables exige
+`FAMILY_POLICY=dual` genera IPv4/IPv6 para los servicios compatibles. El juego
+solo usa IPv4: nftables bloquea sus puertos IPv6 antes de los grants del host y
+conserva IPv6 para SSH/web. Juego iptables exige
 `FAMILY_POLICY=ipv4-block-ipv6`: conserva IPv6 habilitado pero bloquea sus servicios
 y reenvío, con excepciones ICMPv6/ND. Puede impedir retornos de conexiones
-salientes IPv6. Para juego dual usar nftables.
+salientes IPv6.
 
 GeoIP sólo filtra IPv4 y exige `GEO_IPV6_POLICY=deny` al combinarse con `dual`.
 Alias de router VPN: IPv4. Adaptaciones NAT: prefijos de la misma familia;

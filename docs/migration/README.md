@@ -40,9 +40,11 @@ No se atribuye propiedad a objetos preexistentes sólo por llamarse `firewall_ma
    Docker manualmente. La suite no reinicia ni crea sus cadenas. Adaptar egress DNS y
    monitoreo heredados a grants con interfaces y destinos; no se aceptan subredes como
    autorización de todo forwarding por puerto.
-9. Para iptables con juego elegir explícitamente `ipv4-block-ipv6`; para juego dual
-   usar nftables. Con GeoIP dual, declarar `GEO_IPV6_POLICY=deny`; no existe base GeoIPv6
-   equivalente en esta entrega. ICMP/ICMPv6 ya no dependen del módulo de juego.
+9. Para iptables con juego elegir explícitamente `ipv4-block-ipv6`. Con nftables,
+   `dual` conserva otros servicios IPv6, pero cierra los puertos de juego IPv6;
+   esto cambia las candidatas anteriores que permitían UDP de juego IPv6. Con GeoIP
+   dual, declarar `GEO_IPV6_POLICY=deny`; no existe base GeoIPv6 equivalente en esta
+   entrega. ICMP/ICMPv6 ya no dependen del módulo de juego.
 10. NAT y alias VPN se conservan con validación, pero no abren INPUT/FORWARD. Interfaz
     VPN Docker heredada y logs VPN heredados se rechazan; túneles en host + grants y
     contadores son la migración disponible. No se añaden protocolos VPN.

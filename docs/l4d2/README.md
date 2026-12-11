@@ -16,15 +16,21 @@ El bypass de clasificación no es una aceptación final: [consultas Source](sour
 | `L4D2_CMD_LIMIT` | `100`; rango 10..10000, presupuesto UDP establecido |
 | `UDP_NEW_SRC_RATE/BURST` | `8`/`24` por origen y puerto |
 | `UDP_NEW_GLOBAL_RATE/BURST` | `240`/`960` global por puerto |
+| `L4D2_OOB_GLOBAL_RATE/BURST` | Heredan UDP NEW global (`240`/`960` por defecto); compartidos por puerto para datagramas `0xFFFFFFFF` |
+| `SOURCETV_OOB_GLOBAL_RATE/BURST` | Heredan SourceTV UDP NEW global; presupuesto separado de GameServer |
 | `SOURCETV_UDP_NEW_*` | Heredan los correspondientes UDP NEW si están ausentes |
 | `ENABLE_MALFORMED_FILTER` | `false`; requiere capturas representativas antes de activarlo |
 | `ENABLE_PACKET_NORMALIZATION_LOGS`, `ENABLE_UDP_BASELINE_LOGS` | `false`; logging no determina presencia del bloqueo |
 | `ENABLE_UDP_NEW_LARGE_FILTER` | `false`; opt-in, umbral histórico explicado abajo |
 
-La validación de longitudes se aplica a GameServer y SourceTV. nftables compara
-longitud del datagrama UDP y soporta doble pila. iptables requiere explícitamente
-`FAMILY_POLICY=ipv4-block-ipv6`; bloquea servicios/reenvío IPv6, no desactiva IPv6,
-y puede cortar retornos IPv6 salientes. Consulta [motores](../firewall/backends.md).
+La validación de longitudes se aplica a GameServer y SourceTV. Ambos servicios de
+juego se tratan como IPv4: con nftables y `FAMILY_POLICY=dual` se descartan sus
+puertos UDP IPv6 antes de los grants del host, mientras SSH/web pueden seguir en
+doble pila. Los puertos TCP de juego configurados también se cierran en IPv6.
+iptables requiere explícitamente `FAMILY_POLICY=ipv4-block-ipv6`; bloquea
+servicios/reenvío IPv6 del host, no desactiva IPv6, y puede cortar retornos IPv6
+salientes. Grants UDP de host que solapen puertos de juego y grants IPv6 de
+contenedor de juego se rechazan. Consulta [motores](../firewall/backends.md).
 `UDP_NEW_LARGE_DROP_MIN_LEN=1024` conserva escala IPv4 histórica: compara longitud
 UDP >=1004 al restar 20; no representa longitud IP real. No actives filtros
 opcionales basándote solo en paquetes sintéticos.

@@ -36,7 +36,7 @@ La configuración es declarativa `KEY=VALUE`, sin evaluación de shell. Usa `HOS
 - La candidata conserva tablas compartidas y reemplaza únicamente cadenas propias; instala/quita hooks exactos y falla ante layout heredado ambiguo, pérdida de ownership o integración Docker incompatible. No se vacían tablas ni se cambia una política base global.
 - El forwarding predeterminado es `ROUTED_POLICY=drop`. Grants `forward` exigen modo drop y definen tuple/interfaces; `unmanaged` delega otras rutas, no promete filtrado completo de ellas.
 - Grants de contenedores verifican publicación DNAT, IP pública, puertos públicos/internos, protocolo, origen/destino e interfaces. TCP no concede UDP. NAT de VPN nunca concede permiso de firewall.
-- El payload de juego con iptables está limitado a IPv4; debe usarse `FAMILY_POLICY=ipv4-block-ipv6`. Para juego dual-stack se requiere nftables. Con la política IPv4, el núcleo bloquea input/forward IPv6 salvo excepciones de ICMPv6/ND que requiere el host.
+- El payload de juego está limitado a IPv4. Con iptables debe usarse `FAMILY_POLICY=ipv4-block-ipv6`, que bloquea input/forward IPv6 salvo excepciones ICMPv6/ND necesarias. nftables permite mantener otros servicios del host en doble pila mientras cierra los puertos de juego IPv6.
 - Whitelist necesita `PRIVILEGED_BYPASS=true`; DNS además requiere CIDRs permitidos y falla cerrada. Es un bypass de input al host, no un permiso general para rutas/containers.
 
 La ejecución en VM y las combinaciones probadas están separadas de la capacidad teórica en [capabilities](backends.md) y [aprobación](../security/approval.md). En particular, paquetes de juego fueron sintéticos, no un cliente real de L4D2; la validación no certifica otros kernels, frontends o versiones de Docker.
