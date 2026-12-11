@@ -50,6 +50,45 @@ class PolicyFlowTests(unittest.TestCase):
         for suffix in range(4, 28):
             self.fixture.peer.cmd('ip', 'addr', 'add', f'10.20.0.{suffix}/24', 'dev', 'wan0p')
 
+    def test_connectionless_global_budget_is_shared_across_sources_but_scoped_by_port(self):
+        payload = (b'\xff' * 4 + b'TSource Engine Query\x00').hex()
+        challenge = (b'\xff' * 4 + b'W' + b'\xff' * 4).hex()
+        for backend in ('nftables', 'iptables'):
+            with self.subTest(backend=backend):
+                values = {
+                    'L4D2_OOB_GLOBAL_RATE': '1', 'L4D2_OOB_GLOBAL_BURST': '2',
+                    'SOURCETV_OOB_GLOBAL_RATE': '1', 'SOURCETV_OOB_GLOBAL_BURST': '2',
+                    'A2S_INFO_RATE': '100', 'A2S_INFO_BURST': '100',
+                    'L4D2_GAMESERVER_TCP_PORTS': '18081',
+                }
+                if backend == 'iptables':
+                    values['FAMILY_POLICY'] = 'ipv4-block-ipv6'
+                self.fixture.disable()
+                self.apply(backend, ['l4d2_udp_base', 'l4d2_packet_validation', 'l4d2_a2s_filters', 'l4d2_tcp_protect'], **values)
+                code = f'''import json,socket
+result=[]
+for source,port,data in [('10.20.0.2',27015,bytes.fromhex({payload!r})),
+                         ('10.20.0.3',27015,bytes.fromhex({payload!r})),
+                         ('10.20.0.2',27015,bytes.fromhex({challenge!r})),
+                         ('10.20.0.2',27020,bytes.fromhex({payload!r})),
+                         ('10.20.0.3',27020,bytes.fromhex({payload!r})),
+                         ('10.20.0.2',27020,bytes.fromhex({challenge!r})),
+                         ('10.20.0.2',27015,b'gameplay')]:
+ s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+ s.settimeout(.03);s.bind((source,0));s.sendto(data,('10.20.0.1',port))
+ try:s.recvfrom(65535);result.append(True)
+ except OSError:result.append(False)
+ s.close()
+print(json.dumps(result))
+'''
+                observed = json.loads(self.fixture.peer.python(code))
+                self.assertEqual(observed, [True, True, False, True, True, False, True], (backend, observed))
+                if backend == 'nftables':
+                    self.assertFalse(self.fixture.peer.udp(27015, [bytes.fromhex(payload)], 6)[0])
+                    self.assertFalse(self.fixture.peer.udp(27020, [bytes.fromhex(payload)], 6)[0])
+                    self.assertTrue(self.fixture.peer.tcp(18081, family=4))
+                    self.assertFalse(self.fixture.peer.tcp(18081, family=6))
+
     def test_router_alias_tcp_scope_snat_and_rollback(self):
         alias = '203.0.113.200'
         values = {

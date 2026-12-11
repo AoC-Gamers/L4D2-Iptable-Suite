@@ -76,6 +76,28 @@ class ConfigurationTests(unittest.TestCase):
             Configuration('iptables', profiles=['games'])
         Configuration('iptables', profiles=['games'], overrides={'FAMILY_POLICY':'ipv4-block-ipv6'})
 
+    def test_game_grants_cannot_bypass_ipv4_controls(self):
+        host = {
+            'group': 'game', 'source': '192.0.2.1/32', 'destination': '192.0.2.2/32',
+            'input': 'wan0', 'protocol': 'udp', 'ports': '27015',
+        }
+        access = {'host': [host], 'forward': [], 'containers': []}
+        with self.assertRaisesRegex(PolicyError, 'Host UDP grants cannot bypass'):
+            Configuration('nftables', profiles=['games'], normalized=True, access_data=access)
+        access['host'][0]['ports'] = '27030'
+        Configuration('nftables', profiles=['games'], normalized=True, access_data=access)
+
+        container = {
+            'group': 'game', 'source': '2001:db8::1/128', 'destination': '2001:db8::2/128',
+            'input': 'wan0', 'output': 'br0', 'protocol': 'udp', 'ports': '27015',
+            'public_destination': '2001:db8::3/128', 'public_ports': '27015',
+            'service': 'l4d2_udp_base', 'role': 'gameserver',
+        }
+        access = {'host': [], 'forward': [], 'containers': [container]}
+        with self.assertRaisesRegex(PolicyError, 'Game container grants require IPv4'):
+            Configuration('nftables', profiles=['games'], normalized=True, access_data=access,
+                          overrides={'CONTAINER_POLICY': 'restrict'})
+
     def test_unselected_module_never_executes(self):
         # A disabled module's executable top-level code is never sourced.
         # Mutating the checkout races with other test processes and can leave

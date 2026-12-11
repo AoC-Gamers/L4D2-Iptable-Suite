@@ -270,6 +270,11 @@ time.sleep(.1)
             if backend=='iptables': vals['FAMILY_POLICY']='ipv4-block-ipv6'
             self.apply(backend,'games',**vals)
             for f in ((4,6) if backend=='nftables' else (4,)):
+                if f == 6:
+                    self.assertTrue(self.peer.tcp(22222, family=6), 'Other host services stay dual stack')
+                    self.assertFalse(self.peer.udp(27015,[b'\xff'*4+b'TSource Engine Query\x00'],f)[0])
+                    self.assertFalse(self.peer.udp(27020,[b'\xff'*4+b'TSource Engine Query\x00'],f)[0])
+                    continue
                 # Empty and oversize datagrams must not be accepted via established shortcut.
                 result=self.peer.udp(27015,[b'x'*100,b'',b'x'*3000,b'x'*100],f)
                 self.assertEqual(result,[True,False,False,True],(backend,f,result))

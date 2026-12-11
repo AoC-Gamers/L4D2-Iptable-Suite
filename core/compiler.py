@@ -273,6 +273,8 @@ class Compiler:
                         timeout = self.v['NFT_UDP_EST_METER_TIMEOUT']
                     elif raw_name.startswith(('A2S','STEAMGROUP')):
                         timeout = self.v['NFT_A2S_METER_TIMEOUT']
+                    elif raw_name.startswith('L4D2OOBGLOBAL'):
+                        timeout = self.v['NFT_A2S_METER_TIMEOUT']
                     elif raw_name.startswith(('L4D2CONNECT','L4D2RESERVE')):
                         timeout = self.v['NFT_LOGIN_METER_TIMEOUT']
                     elif raw_name.startswith('L4D2_NEW_'):
@@ -449,14 +451,20 @@ class Compiler:
     def build(self):
         validate_modules(self.c)
         self.core()
+        if self.nft and self.v['HOST_SERVICES'] == 'true' and self.c.names & GAME:
+            # L4D2 and SourceTV listeners are IPv4-only. Keep other host
+            # services dual stack while closing game ports before host grants.
+            game_ports = self.v['L4D2_GAMESERVER_UDP_PORTS'] + ',' + self.v['L4D2_SOURCETV_UDP_PORTS']
+            self.add('input', 'udp dport ' + nfports(game_ports) + ' counter drop', [], 6)
+        if (self.nft and self.v['HOST_SERVICES'] == 'true'
+                and 'l4d2_tcp_protect' in self.c.names and self.v['L4D2_GAMESERVER_TCP_PORTS']):
+            self.add('input', 'tcp dport ' + nfports(self.v['L4D2_GAMESERVER_TCP_PORTS']) + ' counter drop', [], 6)
         self.grants()
         self.vpn()
         special = {'loopback', 'whitelist', 'openvpn_server', 'openvpn_sitetosite', 'l4d2_tcpfilter_chain', 'docker_dns_egress', 'docker_monitor_egress'}
         # Legacy egress options lack zones/destinations; require scoped forward grants.
         require(not self.c.names & {'docker_dns_egress', 'docker_monitor_egress'}, 'Migrate Docker egress modules to forward grants with interfaces, source and destination')
         if self.v['HOST_SERVICES'] == 'true':
-            if 'geo_country_filter' in self.c.names and self.v.get('GEO_POLICY_MODE') != 'off' and self.v.get('GEO_IPV6_POLICY') == 'deny':
-                self.add('input_l4d2_udp', 'udp dport ' + nfports(self.v['L4D2_GAMESERVER_UDP_PORTS'] + ',' + self.v['L4D2_SOURCETV_UDP_PORTS']) + ' counter drop', [], 6)
             records = run_modules(self.c, self.c.names - special, 'host')
             self.module_records(records, 'host')
             if self.nft:

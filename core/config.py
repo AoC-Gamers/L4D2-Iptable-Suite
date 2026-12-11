@@ -272,6 +272,15 @@ class Configuration:
         for suffix in ('SRC_RATE', 'SRC_BURST', 'GLOBAL_RATE', 'GLOBAL_BURST'):
             if 'UDP_NEW_' + suffix in v:
                 v.setdefault('SOURCETV_UDP_NEW_' + suffix, v['UDP_NEW_' + suffix])
+        if self.names & GAME:
+            # Preserve an operator's existing per-port aggregate budget when
+            # adding the connectionless path, unless explicitly overridden.
+            for prefix, source in (('L4D2_OOB_GLOBAL_', 'UDP_NEW_GLOBAL_'),
+                                   ('SOURCETV_OOB_GLOBAL_', 'SOURCETV_UDP_NEW_GLOBAL_')):
+                for suffix in ('RATE', 'BURST'):
+                    key = prefix + suffix
+                    if key not in self.explicit:
+                        v[key] = v[source + suffix]
         for ident in self.selected:
             for k in self.catalog[ident].get('REQUIRED_VARS', '').split():
                 if k == 'TYPECHAIN':  # Render adapter supplies this per target.
@@ -299,8 +308,16 @@ class Configuration:
             require(all(network(g['source']).version == 4 for section in self.access.values() for g in section), 'IPv6 grants conflict with ipv4-block-ipv6')
         for g in self.access['containers']:
             require(g['service'] in names, f"Container service {g['service']} must be selected")
+            if g['service'] == 'l4d2_udp_base':
+                require(network(g['source']).version == 4, 'Game container grants require IPv4; L4D2 and SourceTV have no IPv6 listener')
             if g['service'] == 'openvpn_server':
                 require(g['protocol'] == v['OVPNSRV_PROTO'], 'Container VPN protocol differs from OVPNSRV_PROTO')
+        if self.names & GAME:
+            game_ports = ports(v['L4D2_GAMESERVER_UDP_PORTS']) + ports(v['L4D2_SOURCETV_UDP_PORTS'])
+            for grant in self.access['host']:
+                if grant['protocol'] == 'udp':
+                    require(not any(max(a,c) <= min(b,d) for a,b in ports(grant['ports']) for c,d in game_ports),
+                            'Host UDP grants cannot bypass GameServer or SourceTV controls')
         if privileged:
             for p in [ROOT, ROOT / 'core', ROOT / 'modules', ROOT / 'modules/common_nft.sh', ROOT / 'core/render.sh', *[Path(self.catalog[i]['path']) for i in self.selected]]:
                 trusted(p)
@@ -396,7 +413,8 @@ class Configuration:
         if self.names & GAME:
             require(v['L4D2_CMD_LIMIT'].isdigit() and 10 <= int(v['L4D2_CMD_LIMIT']) <= 10000, 'L4D2_CMD_LIMIT must be 10..10000')
             groups = {
-                'NFT_A2S_METER_TIMEOUT': ('A2S_INFO','A2S_PLAYERS','A2S_RULES','STEAM_GROUP'),
+                'NFT_A2S_METER_TIMEOUT': ('A2S_INFO','A2S_PLAYERS','A2S_RULES','STEAM_GROUP',
+                                          'L4D2_OOB_GLOBAL','SOURCETV_OOB_GLOBAL'),
                 'NFT_LOGIN_METER_TIMEOUT': ('L4D2_LOGIN',),
                 'NFT_UDP_NEW_METER_TIMEOUT': ('UDP_NEW_SRC','UDP_NEW_GLOBAL','SOURCETV_UDP_NEW_SRC','SOURCETV_UDP_NEW_GLOBAL'),
             }
